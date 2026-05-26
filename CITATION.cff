@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite the repository or the paper."
+title: "Boundary Growth and Bulk Relaxation: A Hyperbolic-Parabolic View of Generative Models"
+authors:
+  - family-names: "Huang"
+    given-names: "Ethan"
+year: 2026
+repository-code: "https://github.com/virusHYC/boundary-bulk-update-geometry"
+license: "MIT"
+

@@ -1,0 +1,1190 @@
+﻿\documentclass[11pt]{article}
+
+\providecommand{\IfDocumentMetadataTF}[2]{#2}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools,bm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\graphicspath{{./}}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{hyperref}
+\usepackage[nameinlink,capitalize,noabbrev]{cleveref}
+
+\emergencystretch=2em
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=MidnightBlue,
+  citecolor=MidnightBlue,
+  urlcolor=MidnightBlue
+}
+
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{calculation}{Calculation}
+\newtheorem{claim}{Claim}
+\newtheorem{example}{Example}
+\newtheorem{remark}{Remark}
+
+\newcommand{\G}{\mathcal{G}}
+\newcommand{\V}{\mathcal{V}}
+\newcommand{\E}{\mathcal{E}}
+\newcommand{\X}{\mathcal{X}}
+\newcommand{\K}{\mathcal{K}}
+\newcommand{\Bop}{\mathcal{B}}
+\newcommand{\Top}{\mathcal{T}}
+\newcommand{\Rop}{\mathcal{R}}
+\newcommand{\Cop}{\mathcal{C}}
+\newcommand{\Law}{\mathcal{L}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\KL}{\mathrm{KL}}
+\newcommand{\Ebb}{\mathbb{E}}
+\newcommand{\Rbb}{\mathbb{R}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{Boundary Growth and Bulk Relaxation:\\
+A Hyperbolic-Parabolic View of Generative Models\\[0.25em]
+{\large May 2026}}
+\author{Ethan Huang\thanks{Independent researcher.}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This note proposes a geometric and operator-theoretic vocabulary for comparing
+several families of generative models.  The central distinction is not between
+language and images, nor between transformers and diffusion networks, but
+between different reverse dynamics on a possibly evolving domain.  In one
+limit, autoregressive models are boundary-growth processes: they expand a
+causal frontier and commit previously generated variables.  In another limit,
+score-based diffusion and flow models are bulk-relaxation processes: they keep
+an ambient set of variables present and repeatedly update the whole field.
+Multiscale, masked, and hybrid generators interpolate between these limits.
+We formalize this view using a birth-transport-relaxation decomposition on
+an evolving graph, define simple order parameters measuring expansion,
+commitment, and revision, and record small Gaussian diagnostic calculations:
+triangular committed sampling propagates conditional bias through an
+ordering-dependent inverse, while bulk relaxation responds through spectral
+contraction and a resolvent.  Reproducible synthetic diagnostics illustrate the
+separation on path, cycle, grid, and tree graphs, and a parity repair toy shows
+why global constraints are naturally phrased in terms of commitment versus
+revision.  Small empirical-table and neural toy experiments then measure the
+same indices on autoregressive and masked/bulk samplers for simple learned
+constraint laws.  The aim is not to claim that autoregressive and diffusion
+models are newly discovered to be different; rather, it is to give a compact
+mathematical language for their update geometries and for mixed
+hyperbolic-parabolic generative dynamics.
+\end{abstract}
+
+\paragraph{Scope of this preprint.}
+This paper makes a deliberately modest claim.  It contributes update-geometry
+definitions, exact Gaussian calculations, one falsifiable finite-dimensional
+prediction, and reproducible toy measurements, including a trained NumPy neural
+toy.  It does not claim frontier-model validation, a new state-of-the-art
+generator, or a new PDE theory of score-based diffusion.
+
+\section{Thesis and intended contribution}
+
+Generative models are often classified by data modality, architecture, or
+training objective: text versus image, transformer versus U-Net, likelihood
+versus denoising.  This note instead classifies models by the geometry of their
+reverse update dynamics.
+
+\begin{quote}
+\emph{Autoregressive generation is a high-commitment transport process on a
+growing boundary.  Diffusion and flow generation are low-commitment relaxation
+processes in the bulk.  Mixed generative models correspond to learned
+hyperbolic-parabolic dynamics on evolving domains.}
+\end{quote}
+
+The proposed contribution is fourfold.
+
+\begin{enumerate}[label=(C\arabic*)]
+  \item \textbf{Operator decomposition.}  Decompose a generative step into
+  birth/refinement, transport, and relaxation operators,
+  \begin{equation}
+      \K_t = \Rop_t \circ \Top_t \circ \Bop_t,
+  \end{equation}
+  acting on fields over an evolving graph.
+
+  \item \textbf{Order parameters.}  Define expansion, commitment, and revision
+  indices that distinguish boundary growth from bulk relaxation without tying
+  the distinction to a particular architecture.
+
+  \item \textbf{Toy analysis.}  Use a Gaussian lattice field to compare a
+  triangular/autoregressive sampler with a bulk relaxation sampler, with an
+  emphasis on error accumulation, error repair, and global constraint
+  satisfaction.
+
+  \item \textbf{Operational measurement.}  Add minimal empirical-table and
+  trained-neural toy experiments showing how the expansion, commitment, and
+  revision indices are recorded from actual sampling trajectories.
+\end{enumerate}
+
+\paragraph{Main claim.}
+The precise claim of this note is modest:
+\begin{enumerate}[label=(V\arabic*)]
+  \item The BTR decomposition gives a common operator language for committed
+  boundary growth, revisable bulk relaxation, and expand-relax mixtures.
+  \item In an exactly solvable Gaussian field, committed triangular and bulk
+  relaxation samplers expose different error-control operators: a triangular
+  inverse depending on ordering versus spectral contraction and a resolvent.
+  \item These quantities are computable and produce diagnostic plots.  The
+  plots are evidence for the usefulness of the vocabulary, not evidence that
+  one model class universally dominates another.
+  \item On exact even-parity and trained palindrome toy laws, the same
+  bookkeeping distinguishes committed autoregressive sampling from masked bulk
+  resampling by measured values of $\beta_t$, $\chi_t$, and $\rho_t$.
+\end{enumerate}
+
+\paragraph{Important negative claim.}
+The note does \emph{not} claim that autoregressive factorization or diffusion
+models are new.  The claim is that their contrast can be made precise as a
+contrast between update geometries, and that this vocabulary naturally includes
+masked diffusion language models, visual next-scale prediction, flow matching,
+and graph or multiscale generation.
+
+\section{Minimal background and notation}
+
+Let $x=(x_1,\ldots,x_N)$ be a discrete or continuous object.  An
+autoregressive model uses a triangular factorization
+\begin{equation}
+  p_\theta(x)=\prod_{i=1}^N p_\theta(x_i\mid x_{<i}).
+  \label{eq:ar-factorization}
+\end{equation}
+A decoder-only transformer is a common neural architecture for this
+factorization, but the factorization and the architecture should not be
+conflated.  The relevant structural property here is that sampled variables are
+usually committed and not revised during standard decoding.
+
+A continuous-time score-based diffusion model can be written as a forward SDE
+\begin{equation}
+  \dd X_t = f(X_t,t)\,\dd t + g(t)\,\dd W_t,
+  \label{eq:forward-sde}
+\end{equation}
+which transports the data distribution toward a simple noise distribution.  The
+reverse-time dynamics has the schematic form
+\begin{equation}
+  \dd X_t = \left[f(X_t,t)-g(t)^2 \nabla_x \log p_t(X_t)\right]\dd t
+            + g(t)\,\dd \overline{W}_t,
+  \label{eq:reverse-sde}
+\end{equation}
+up to the usual convention of integrating backward in time.  In practice,
+$\nabla_x\log p_t(x)$ is replaced by a learned score network
+$s_\theta(x,t)$.  The important geometric point is that $X_t$ lives in a fixed
+ambient state space during denoising, and the reverse dynamics can update all
+coordinates.
+
+A deterministic flow or probability-flow model has the form
+\begin{equation}
+  \dd X_t = v_\theta(X_t,t)\,\dd t,
+  \label{eq:flow}
+\end{equation}
+which is a bulk transport between probability distributions rather than a
+boundary extension of a sampled sequence.
+
+For discrete diffusion and masked language generation, $x_i$ lies in a discrete
+vocabulary and the corruption process may replace tokens by a mask or absorbing
+state.  Sampling then repeatedly predicts or unmasks subsets of variables.  This
+is bulk-like in the sense that multiple coordinates can remain revisable.
+
+\section{Generative dynamics on evolving graphs}
+
+Let
+\begin{equation}
+  \G_t=(\V_t,\E_t)
+\end{equation}
+be a finite graph at generation time $t$, and let
+\begin{equation}
+  X_t \in \X^{\V_t}
+\end{equation}
+be a field on its nodes.  The graph may represent a token sequence, a raster
+image grid, a latent image grid, a scene graph, a molecular graph, or a
+multiscale discretization of a continuum domain.
+
+We also keep track of a committed set
+\begin{equation}
+  C_t \subseteq \V_t,
+\end{equation}
+whose variables are treated as fixed by the sampling dynamics.  The complement
+$U_t=\V_t\setminus C_t$ is the revisable bulk.
+
+\begin{definition}[Birth/refinement]
+A birth or refinement operator $\Bop_t$ expands the domain,
+\begin{equation}
+  \Bop_t : (\G_t,X_t,C_t) \mapsto (\widetilde{\G}_{t+1},\widetilde X_{t+1},
+  \widetilde C_{t+1}),
+\end{equation}
+where
+\begin{equation}
+  \widetilde{\V}_{t+1}=\V_t\cup \Delta\V_t.
+\end{equation}
+For one-dimensional next-token generation, $|\Delta\V_t|=1$.  For dyadic
+refinement in $d$ spatial dimensions, a coarse cell may generate $2^d$ child
+cells, so the local expansion factor is $a=2^d$.
+\end{definition}
+
+\begin{definition}[Transport]
+A transport operator $\Top_t$ is a Markov kernel on the post-birth state,
+\begin{equation}
+  \Top_t :
+  (\widetilde\G_{t+1},\widetilde X_{t+1},\widetilde C_{t+1})
+  \leadsto
+  (\widehat\G_{t+1},\widehat X_{t+1},\widehat C_{t+1}),
+\end{equation}
+with $\widehat\G_{t+1}=\widetilde\G_{t+1}$ unless the model also rewires
+the graph.  It propagates information from existing variables to new or
+neighboring variables while respecting commitments:
+\begin{equation}
+  \widehat X_{t+1}(v)=\widetilde X_{t+1}(v)
+  \qquad \text{for }v\in\widetilde C_{t+1}
+\end{equation}
+almost surely.  Deterministic message passing, copying a coarse value to child
+cells, causal attention followed by a next-token conditional, and identity
+transport are all special cases.  Informally, $\Top_t$ is the hyperbolic part of
+the update: it moves a front, a contour, or a causal dependency.
+\end{definition}
+
+\begin{definition}[Relaxation]
+A relaxation operator $\Rop_t$ is a Markov kernel that acts on a declared active
+set $A_t\subseteq \widehat\V_{t+1}\setminus \widehat C_{t+1}$:
+\begin{equation}
+  \Rop_t :
+  (\widehat\G_{t+1},\widehat X_{t+1},\widehat C_{t+1})
+  \leadsto
+  (\G_{t+1},X_{t+1},C_{t+1}).
+\end{equation}
+It leaves inactive coordinates fixed,
+\begin{equation}
+  X_{t+1}(v)=\widehat X_{t+1}(v)
+  \qquad \text{for }v\notin A_t,
+\end{equation}
+and may optionally enlarge the committed set after the update.  The kernel may
+be a denoising step, score step, projection, constraint-satisfaction move,
+Gibbs update, or deterministic flow step.  Informally, $\Rop_t$ is the parabolic
+or elliptic part of the update: it repairs and equilibrates the bulk.
+\end{definition}
+
+A single generative step can then be represented by a Markov kernel
+\begin{equation}
+  \K_t = \Rop_t \circ \Top_t \circ \Bop_t,
+  \label{eq:btr}
+\end{equation}
+so that
+\begin{equation}
+  (\G_{t+1},X_{t+1},C_{t+1}) \sim
+  \K_t(\cdot \mid \G_t,X_t,C_t).
+\end{equation}
+The law evolves as
+\begin{equation}
+  \mu_{t+1}=\K_{t\#}\mu_t.
+\end{equation}
+
+\paragraph{Interpretation.}
+The decomposition in \cref{eq:btr} is not intended to identify three literal
+modules inside every neural network.  It is a coordinate system for comparing
+models.  A model may have a trivial birth term, a trivial relaxation term, or a
+nontrivial mixture.
+
+\section{Order parameters: expansion, commitment, revision}
+
+The following indices are deliberately simple.  They are meant to create a
+classification map, not a complete invariant of a generative model and not a
+claim of a thermodynamic phase transition.
+
+\begin{definition}[Expansion index]
+The expansion index is
+\begin{equation}
+  \beta_t = \frac{|\V_{t+1}\setminus \V_t|}{\max(1,|\V_t|)}.
+\end{equation}
+Autoregressive next-token generation has $\beta_t\approx 1/t$.  A fixed-grid
+image diffusion model has $\beta_t=0$.  Dyadic refinement in $d$ dimensions has
+local expansion factor $2^d$ and global expansion depending on how many cells
+are refined.
+\end{definition}
+
+\begin{definition}[Commitment index]
+The commitment index is
+\begin{equation}
+  \chi_t = \frac{|C_t|}{|\V_t|}.
+\end{equation}
+It measures the fraction of variables that the sampler treats as fixed.  In
+standard autoregressive decoding, $\chi_t\approx 1$ after each sampled prefix is
+committed.  In ordinary diffusion sampling, $\chi_t\approx 0$ until the final
+readout, because all coordinates remain revisable.
+\end{definition}
+
+\begin{definition}[Revision index]
+Let $A_t\subseteq \V_t$ be the set of old variables whose values may be modified
+by the transition from $t$ to $t+1$.  Define
+\begin{equation}
+  \rho_t = \frac{|A_t|}{\max(1,|\V_t|)}.
+\end{equation}
+Boundary-growth models have small $\rho_t$.  Bulk-relaxation models have
+$\rho_t$ close to one.
+\end{definition}
+
+\begin{definition}[Bulk-to-boundary ratio]
+When both old and new variables are present, define
+\begin{equation}
+  \Gamma_t = \frac{|A_t|}{\max(1,|\V_{t+1}\setminus\V_t|)}.
+\end{equation}
+Large $\Gamma_t$ indicates bulk revision; small $\Gamma_t$ indicates primarily
+frontier growth.
+\end{definition}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Schematic classification by update geometry.  The entries are idealized
+limits rather than universal facts about every implementation.}
+\label{tab:taxonomy}
+\begin{tabularx}{\textwidth}{@{}p{0.23\textwidth}p{0.17\textwidth}p{0.13\textwidth}p{0.19\textwidth}Y@{}}
+\toprule
+Model family & Domain & Expansion & Revision & Informal PDE limit \\
+\midrule
+Next-token AR language model & growing path & one/few variables & old variables frozen & transport/frontier \\
+Raster autoregressive image model & ordered grid & one/few variables & old pixels frozen & transport on scan order \\
+Masked language/diffusion model & fixed sequence & none & many tokens revisable & bulk denoising \\
+Score-based image diffusion & fixed grid or latent grid & none & whole field revisable & parabolic reverse SDE \\
+Flow matching / CNF & fixed state space & none & whole field transported & deterministic bulk flow \\
+Visual next-scale AR & refined grid & scale growth & scale-dependent & multiscale transport \\
+Expand-relax hybrid & evolving graph & nonzero & nonzero & hyperbolic-parabolic \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The proposed taxonomy uses $(\beta_t,\chi_t,\rho_t)$ as coarse coordinates.
+For example:
+\begin{align}
+  \text{boundary growth:} &\qquad \beta_t>0,\quad \chi_t\approx 1,\quad \rho_t\approx 0,\\
+  \text{bulk relaxation:} &\qquad \beta_t=0,\quad \chi_t\approx 0,\quad \rho_t\approx 1,\\
+  \text{expand-relax:} &\qquad \beta_t>0,\quad 0<\chi_t<1,\quad \rho_t>0.
+\end{align}
+
+\section{Continuum analogy: what the PDE words do and do not mean}
+
+The continuum language in this paper is a vocabulary, not a theorem.  If a
+sequence of graphs approximates a domain $\Omega(t)$ and a field $u(t,x)$, then
+one may schematically write a mixed update as
+\begin{equation}
+  \partial_t u + v_t\cdot\nabla u
+  =
+  \nabla\cdot(A_t\nabla u) + F_\theta[u,t] + \sigma_t\xi_t.
+  \label{eq:pde-heuristic}
+\end{equation}
+Here $v_t\cdot\nabla u$ names transport/front motion, $\nabla\cdot(A_t\nabla u)$
+names bulk relaxation, and $F_\theta$ names a learned drift, score, projection,
+or denoising field.  Equation~\eqref{eq:pde-heuristic} is used only to organize
+the discrete operators introduced above.  This paper does not prove a
+continuum limit, a well-posedness theorem, or a convergence theorem for
+frontier models.
+
+The resulting terminology is:
+\begin{align}
+  \text{boundary growth:}
+  &\qquad \text{domain expands, old variables are committed},\\
+  \text{bulk relaxation:}
+  &\qquad \text{domain fixed, many variables remain revisable},\\
+  \text{mixed dynamics:}
+  &\qquad \text{domain expansion and bulk revision both occur}.
+\end{align}
+
+\begin{remark}[Avoiding an overclaim]
+Standard image diffusion does not literally refine one node into four nodes at
+every denoising step.  A fixed-resolution latent grid is usually present from
+the start.  The $1\mapsto 4$ picture is appropriate for multiscale or dyadic
+refinement in two spatial dimensions, not for every diffusion sampler.
+\end{remark}
+
+\begin{remark}[Terminology]
+In the PDE literature, phrases such as ``hyperbolic heat equation'' can refer
+to telegraph or Cattaneo-type finite-speed heat conduction.  The analogy here is
+broader: autoregressive generation is transport-dominated, diffusion generation
+is relaxation-dominated, and mixed models may combine both.  The note should not
+claim that every diffusion model literally solves a hyperbolic heat equation.
+\end{remark}
+
+\section{Examples}
+
+\subsection{Autoregressive language models}
+
+A standard decoder-only language model samples
+\begin{equation}
+  x_{t+1}\sim p_\theta(\cdot\mid x_1,\ldots,x_t).
+\end{equation}
+The graph $\G_t$ is a path with $t$ nodes.  The birth operator adds one node.
+The previous nodes are committed.  Self-attention can read the whole prefix,
+but the sampling procedure normally does not modify it.  Thus this is a
+boundary-growth model even though the neural computation at each step may be
+global over the prefix.
+
+In the BTR notation, $\Bop_t$ adds the new endpoint, $\Top_t$ computes or samples
+from the conditional law induced by the prefix, and $\Rop_t$ is the identity on
+old tokens.  The active set is empty or only the newly born token, depending on
+whether one regards the final sampling of $x_{t+1}$ as transport or relaxation.
+The important invariant is that $C_{t+1}$ contains the old prefix.
+
+\subsection{Raster autoregressive image models}
+
+Autoregressive image models such as PixelCNN factorize an image in a chosen
+pixel or code order.  This makes an image generator whose sampling geometry is
+line-like despite the two-dimensional data geometry.  The model can attend to a
+spatial context, but the realized update order is still a boundary/scan-order
+extension.
+
+\subsection{Score-based diffusion}
+
+In score-based diffusion, the sample has the full ambient dimension throughout
+sampling.  The reverse SDE or its numerical discretization updates the field
+rather than appending a new endpoint.  In the present vocabulary:
+\begin{equation}
+  \beta_t=0,\qquad \rho_t\approx 1,
+\end{equation}
+up to implementation details such as masking, conditioning, or classifier-free
+guidance.
+
+Here $\Bop_t$ and $\Top_t$ may both be identities on the fixed grid, while
+$\Rop_t$ is the learned score or probability-flow update on the whole active
+set.  This is why the same state can be globally revised at late times.
+
+\subsection{Discrete diffusion and masked language models}
+
+Discrete diffusion language models and absorbing-state diffusion models keep a
+sequence-shaped domain but allow several or all tokens to remain uncommitted.
+The sampler may unmask many coordinates per step, remask uncertain coordinates,
+or revise previous proposals.  This gives a bulk-like sequence generator.
+
+\subsection{Visual next-scale prediction}
+
+Visual autoregressive next-scale models generate coarse representations first
+and then refine to higher resolution.  In $d$ spatial dimensions, dyadic
+refinement produces the local factor $2^d$.  For $d=2$, this is the source of
+the $1\mapsto 4$ graph-expansion picture.  Such models are autoregressive across
+scales, not necessarily across individual pixels.
+
+\subsection{Flow matching and stochastic interpolants}
+
+Flow matching and stochastic interpolant methods learn vector fields or
+stochastic dynamics transporting a simple distribution to a data distribution.
+They are bulk processes in the sense that the full state vector evolves along a
+continuous path.  They are useful comparison cases because they separate
+``bulk'' from ``diffusive noise'': a deterministic flow is bulk transport
+without Brownian forcing.
+
+\section{Toy model: Gaussian lattice fields}
+
+Let $x\in\Rbb^N$ have a Gaussian law
+\begin{equation}
+  p(x)=\mathcal{N}(0,Q^{-1}),
+\end{equation}
+where $Q$ is a sparse positive definite precision matrix, for example a
+massive graph Laplacian
+\begin{equation}
+  Q=m^2 I + L_{\G},
+\end{equation}
+where $L_{\G}$ is the positive graph Laplacian.  This gives a solvable model
+with local correlations and a known score
+\begin{equation}
+  \nabla_x\log p(x)=-Qx.
+\end{equation}
+
+\subsection{Triangular sampler}
+
+A triangular sampler chooses an ordering and writes
+\begin{equation}
+  p(x)=\prod_{i=1}^N p(x_i\mid x_{<i}).
+\end{equation}
+For a Gaussian field, these conditionals can be computed from the Cholesky
+factorization of $Q$ or the covariance matrix.  The sampler commits $x_i$ once
+it is generated.  If the exact conditional means are
+\begin{equation}
+  \Ebb[x_i\mid x_{<i}]=\sum_{j<i} A_{ij}x_j,
+\end{equation}
+then $A$ is strictly lower triangular in the chosen order.  A biased
+autoregressive approximation with the correct conditional variances but shifted
+conditional means has
+\begin{equation}
+  q_i(x_i\mid x_{<i})
+  =
+  \mathcal{N}\left(\sum_{j<i}A_{ij}x_j+b_i,\sigma_i^2\right).
+\end{equation}
+Generation under $q$ therefore obeys
+\begin{equation}
+  X_i=\sum_{j<i}A_{ij}X_j+b_i+\sigma_i Z_i,
+\end{equation}
+so the output mean $m=\Ebb_q[X]$ satisfies
+\begin{equation}
+  (I-A)m=b.
+  \label{eq:ar-mean-lock}
+\end{equation}
+This is the simplest algebraic form of lock-in: once an early biased coordinate
+is sampled, later coordinates inherit it through the triangular inverse
+$(I-A)^{-1}$, but no later step edits that coordinate.
+
+\subsection{Bulk relaxation sampler}
+
+A bulk relaxation sampler may use an Ornstein-Uhlenbeck process
+\begin{equation}
+  \dd X_t = -Q X_t\,\dd t + \sqrt{2}\,\dd W_t,
+\end{equation}
+or a reverse noising process whose score is known exactly.  Perturbations can be
+studied spectrally through $Q$.  A biased Euler relaxation step has the mean
+recursion
+\begin{equation}
+  n_{k+1}=(I-\eta Q)n_k+\eta b,
+  \label{eq:bulk-mean-repair}
+\end{equation}
+where $b$ is a persistent score or drift error.  If
+$\lambda_\eta=\|I-\eta Q\|_2<1$, then old mean errors contract while the
+persistent bias is accumulated through the resolvent of $Q$.
+
+\subsection{A basic contrast}
+
+\begin{calculation}[Chain rule for autoregressive approximation]
+Let
+\begin{equation}
+  q(x)=\prod_{i=1}^N q_i(x_i\mid x_{<i})
+\end{equation}
+and let $p$ have the exact factorization in \cref{eq:ar-factorization}.  Then
+\begin{equation}
+  \KL(p\Vert q)=\sum_{i=1}^N
+  \Ebb_{p(x_{<i})}\left[
+  \KL\left(p(x_i\mid x_{<i})\Vert q_i(x_i\mid x_{<i})\right)
+  \right].
+  \label{eq:ar-kl-chain}
+\end{equation}
+\end{calculation}
+
+\begin{proof}
+This is the chain rule for relative entropy.  Expand
+$\log p(x)-\log q(x)$ using the two conditional factorizations and integrate
+under $p$.
+\end{proof}
+
+\cref{eq:ar-kl-chain} is not by itself a theorem about transformers.  Its role
+is to show that the triangular geometry of an autoregressive sampler naturally
+organizes approximation error by sampling order.
+
+\begin{calculation}[Contraction of linear bulk relaxation]
+Consider the error recursion
+\begin{equation}
+  e_{k+1}=M e_k + \delta_k,
+\end{equation}
+where $\|M\|\leq \lambda<1$ and $\|\delta_k\|\leq \varepsilon$.  Then
+\begin{equation}
+  \|e_m\|\leq \lambda^m\|e_0\|+
+  \frac{1-\lambda^m}{1-\lambda}\varepsilon.
+\end{equation}
+\end{calculation}
+
+\begin{proof}
+Iterate the recursion and sum the geometric series.
+\end{proof}
+
+This elementary statement is a placeholder for a stronger result.  The intended
+message is that a relaxation process can damp initial perturbations when the
+linearized reverse dynamics is contractive, whereas a committed prefix in a
+standard autoregressive sampler cannot be overwritten by later steps.
+
+\begin{calculation}[Biased Gaussian samplers expose update geometry]
+In the Gaussian model above, suppose the autoregressive sampler uses exact
+linear conditional coefficients and variances but conditional mean biases
+$b=(b_1,\ldots,b_N)$.  Then its output mean is
+\begin{equation}
+  m_{\mathrm{AR}}=(I-A)^{-1}b.
+\end{equation}
+In particular,
+\begin{equation}
+  \|m_{\mathrm{AR}}\|_2
+  \leq
+  \|(I-A)^{-1}\|_2\,\|b\|_2,
+  \qquad
+  \KL(p\Vert q)
+  =
+  \frac{1}{2}m_{\mathrm{AR}}^\top Qm_{\mathrm{AR}},
+\end{equation}
+when the covariance is otherwise exact.  For the biased bulk recursion
+\cref{eq:bulk-mean-repair}, if $\lambda_\eta=\|I-\eta Q\|_2<1$, then
+\begin{equation}
+  \|n_k\|_2
+  \leq
+  \lambda_\eta^k\|n_0\|_2
+  +
+  \eta\frac{1-\lambda_\eta^k}{1-\lambda_\eta}\|b\|_2.
+\end{equation}
+The limiting mean, when it exists, is $Q^{-1}b$.
+\end{calculation}
+
+\begin{proof}
+The autoregressive sampler is the linear recursion
+$X=AX+b+\Sigma_{\mathrm{cond}}Z$ in the chosen triangular order.  Taking
+expectations gives \cref{eq:ar-mean-lock}; since $A$ is strictly triangular,
+$I-A$ is invertible.  With the covariance held exact, the KL divergence between
+two Gaussians with common covariance $Q^{-1}$ and means $0$ and
+$m_{\mathrm{AR}}$ is the stated quadratic form.  The bulk estimate is obtained
+by iterating \cref{eq:bulk-mean-repair} and summing the geometric series in
+operator norm.
+\end{proof}
+
+\paragraph{Interpretation.}
+The calculation does not rank autoregressive and bulk samplers.  It isolates the
+operators through which approximation errors enter.  The committed triangular
+sampler is controlled by $(I-A)^{-1}$, which depends on the chosen elimination
+or sampling order.  The bulk recursion is controlled by the spectrum of $Q$ and
+by the resolvent $Q^{-1}$.  In the low-mass, long-correlation regime both can
+become sensitive, but through different mathematical objects.
+
+\paragraph{Diagnostic experiment.}
+On a path, grid, or tree, choose $Q=m^2I+L_{\G}$ and compare several orderings.
+For the triangular sampler, record the fill-in of $A$, the amplification
+$\|(I-A)^{-1}\|_2$, and the induced quadratic error
+$m_{\mathrm{AR}}^\top Qm_{\mathrm{AR}}/2$ for matched perturbation budgets
+$\|b\|_2$.  For the bulk sampler, record $\lambda_\eta$, the finite-time bound
+in \cref{eq:bulk-mean-repair}, and the stationary bias $b^\top Q^{-1}b/2$.
+The first plot should not be decorative: it should answer whether early local
+conditional bias is amplified differently from a distributed score bias, and
+whether the answer depends on ordering or graph geometry.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/gaussian_geometry_diagnostic.png}
+\caption{Diagnostic Gaussian path-field calculation.  The left panel compares
+mean-bias amplification for several triangular sampling orders with the bulk
+stationary resolvent scale.  The right panel contrasts committed inherited
+autoregressive error with spectral contraction in a revisable bulk update.  The
+numbers are not intended as a model benchmark; they illustrate which quantities
+the proposed BTR language makes computable.}
+\label{fig:gaussian-diagnostic}
+\end{figure}
+
+The script
+\texttt{figures/experiment\_suite.py}
+generates the following CSV-backed diagnostic plots.  They are intentionally
+small: the point is to test whether the proposed language makes concrete
+quantities visible.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{figures/gaussian_amplification_vs_N.png}
+\end{minipage}
+\hfill
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{figures/gaussian_amplification_vs_mass.png}
+\end{minipage}
+\caption{Gaussian scale diagnostics.  Left: triangular mean-bias amplification
+as graph size changes for several graph families.  Right: response scale as the
+mass $m$ decreases on a path, making the field more long-range correlated.  The
+diagnostic question is not which curve is ``best,'' but which operator controls
+sensitivity.}
+\label{fig:gaussian-scale}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{figures/gaussian_order_comparison.png}
+\end{minipage}
+\hfill
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=\textwidth]{figures/gaussian_bulk_contraction.png}
+\end{minipage}
+\caption{Ordering versus spectral relaxation.  Left: changing the triangular
+sampling order changes the amplification quantity.  Right: bulk inherited-error
+decay is governed by the spectral radius of $I-\eta Q$.  This is the practical
+meaning of ``ordering-dependent inheritance'' versus ``spectral relaxation.''}
+\label{fig:gaussian-order-bulk}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=0.82\textwidth]{figures/gaussian_local_bias_row_major.png}
+\end{minipage}
+\hfill
+\begin{minipage}{0.49\textwidth}
+\centering
+\includegraphics[width=0.82\textwidth]{figures/gaussian_local_bias_center_out.png}
+\end{minipage}
+\caption{A localized top-left triangular bias on an $8\times 8$ grid, displayed
+in original spatial coordinates.  The two panels use the same precision matrix
+and same original bias location, but different sampling orders.  The response
+pattern is a spatial picture of order-dependent commitment.}
+\label{fig:gaussian-heatmap}
+\end{figure}
+
+\section{Predictions and testable consequences}
+
+The vocabulary should lead to predictions that are not merely semantic.  The
+most direct finite-dimensional prediction is obtained by perturbing the
+Gaussian path-graph model used in the previous section.  For
+$Q=m^2I+L_{\G}$, decreasing the mass $m$ reduces the spectral gap.  The BTR
+description predicts that committed triangular errors and bulk relaxation
+errors respond through different operators: the triangular sampler is governed
+by an order-dependent inverse, whereas bulk response is governed by the
+resolvent $Q^{-1}$.
+
+\begin{table}[t]
+\centering
+\small
+\caption{A falsifiable mass-sweep prediction on the $N=64$ path graph.  The
+numbers are generated by the diagnostic script in the appendix.  As $m$
+decreases, both sensitivities increase, but the bulk resolvent follows the
+spectral-gap scale $m^{-2}$ while triangular amplification remains tied to the
+chosen elimination order.}
+\label{tab:mass-sweep-prediction}
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+Mass $m$ & Natural-order AR amp. & Center-out AR amp. & Bulk resolvent \\
+\midrule
+0.05 & 18.378 & 15.006 & 400.000 \\
+0.10 & 10.184 & 9.503 & 100.000 \\
+0.30 & 3.849 & 3.809 & 11.111 \\
+1.00 & 1.616 & 1.614 & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Quantitative prediction.}
+On Gaussian graph laws with small spectral gap, bulk-relaxation sensitivity to
+constant or long-wavelength bias should scale with the resolvent of the graph
+precision, while committed triangular sensitivity should vary with the
+sampling order and fill pattern.  This is a falsifiable statement: changing the
+mass, graph family, or order must change the two diagnostic columns in
+\cref{tab:mass-sweep-prediction} in the corresponding operator-controlled
+ways.  A model or diagnostic that does not separate these two responses would
+falsify the proposed update-geometry distinction for that setting.
+
+Other candidate consequences are:
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Early error lock-in.}  High-commitment boundary-growth samplers
+  should be more sensitive to early local mistakes when later steps cannot
+  revise the prefix.
+
+  \item \textbf{Global constraint repair.}  Low-commitment bulk samplers should
+  be better suited to constraints whose satisfaction depends on many variables,
+  such as parity, symmetry, Sudoku-like consistency, molecular validity, or
+  scene-layout compatibility.
+
+  \item \textbf{Parallelism.}  Bulk and masked samplers can modify many
+  coordinates per step, but they may require several denoising or remasking
+  steps.  Boundary samplers have a simple sequential factorization but limited
+  parallelism during sampling.
+
+  \item \textbf{Editing.}  Bulk-relaxation models should have a natural
+  advantage for editing and inpainting because the state remains revisable.
+
+  \item \textbf{Multiscale advantage.}  Expand-relax models should be effective
+  when global structure must be set before local detail.  This suggests a
+  theoretical role for next-scale visual prediction and hierarchical graph
+  generation.
+\end{enumerate}
+
+\section{A minimal global-constraint repair diagnostic}
+
+The Gaussian experiment is exact but linear.  A second toy diagnostic makes the
+commitment/revision distinction visible for a discrete global constraint.  Let
+$x\in\{0,1\}^N$ be valid when its parity is even.  After a full sample has been
+committed, flip one or more bits and ask whether the sampler can repair the
+constraint without restarting.
+
+The comparison is deliberately simple.  A fully committed boundary sampler has
+no active set after completion, so its repair success is one only if the
+corruption accidentally preserves parity.  A bulk repair oracle with one-bit
+revision can restore parity whenever the corrupted sample has odd parity.  This
+is not a benchmark for trained parity models; it is a sanity check for the
+meaning of the active set $A_t$ and the commitment set $C_t$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/parity_repair_diagnostic.png}
+\caption{Parity repair after full commitment for $N=64$.  Odd numbers of bit
+flips violate the global constraint.  A fully committed sampler cannot repair
+the sample without restarting, while a revisable bulk oracle can flip one active
+bit to restore parity.  The example is intentionally minimal: it diagnoses
+commitment versus revision, not neural model quality.}
+\label{fig:parity-repair}
+\end{figure}
+
+This toy repair diagnostic should be read together with the Gaussian
+calculation.  The Gaussian model gives an exact linear calculation; parity gives
+a discrete constraint where the failure mode is obvious.  The next empirical
+step is to replace the oracle by small learned autoregressive, masked, and
+expand-relax samplers on parity, palindrome, or small Latin-square tasks.
+
+\section{A minimal learned-table BTR measurement}
+
+The order parameters above are intended to be measured from trajectories, not
+only assigned by prose.  As a first measurement artifact, we trained empirical
+conditional tables on the uniform even-parity law over $N=12$ bits.  The
+training set contains all $2^{11}=2048$ valid bit strings.  One sampler uses
+left-to-right autoregressive conditionals.  The other family initializes all
+coordinates from independent fair bits, masks $k$ coordinates, and resamples
+those coordinates from the empirical conditional law given the visible
+coordinates.  This is a tiny learned-table analogue of masked or bulk
+resampling; it is not a neural benchmark.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Exact-table measurement of BTR indices on empirical conditional-table
+samplers for the even-parity toy law.  Values are averages over $512$
+trajectories with seed $20260524$.  The final-validity column reports the
+fraction of samples satisfying even parity.}
+\label{tab:learned-table-btr}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Sampler & $\overline{\beta}$ & $\overline{\chi}$ & $\overline{\rho}$ &
+Changed fraction & Final valid \\
+\midrule
+AR empirical conditionals & 0.335 & 1.000 & 0.000 & 0.000 & 1.000 \\
+Masked bulk, $k=1$ & 0.000 & 0.000 & 0.083 & 0.043 & 1.000 \\
+Masked bulk, $k=3$ & 0.000 & 0.000 & 0.250 & 0.130 & 1.000 \\
+Masked bulk, $k=6$ & 0.000 & 0.000 & 0.500 & 0.254 & 1.000 \\
+Masked bulk, $k=12$ & 0.000 & 0.000 & 1.000 & 0.518 & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The point of \cref{tab:learned-table-btr} is bookkeeping, not performance.  The
+autoregressive sampler is a perfect sampler for this toy law, but its trajectory
+has growing-domain birth and full commitment after each emitted bit.  The
+masked/bulk samplers are also perfect for this toy law because the empirical
+conditional tables are exact, but their trajectories have no birth, no
+commitment before readout, and a tunable active fraction $\rho=k/N$.  Thus the
+BTR indices distinguish update geometry even when all samplers reach the same
+validity score.
+
+\section{A minimal trained-neural BTR measurement}
+
+The previous table is deliberately oracle-like: empirical conditional tables
+make the toy law exact.  To remove that specific weakness, we add a small
+trained neural measurement.  The toy law is the uniform distribution on
+12-bit palindromes.  A NumPy MLP autoregressive sampler predicts the next bit
+from the committed prefix and the current position.  A second NumPy MLP is
+trained as a masked denoiser: it sees a partially visible palindrome and is
+trained to reconstruct the masked coordinates.  Evaluation samples actual
+trajectories, not only one-step losses.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Trained-neural measurement on the 12-bit palindrome law.
+The AR sampler emits one bit at a time.  Masked neural samplers start from
+random bits and run 16 stochastic resampling steps with mask size $k$.  Pair
+error is the fraction of mirrored bit pairs that disagree.}
+\label{tab:neural-btr}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Sampler & $\overline{\beta}$ & $\overline{\chi}$ & $\overline{\rho}$ &
+Initial pair err. & Final pair err. & Repair & Valid \\
+\midrule
+AR neural palindrome & 0.335 & 1.000 & 0.000 & -- & 0.034 & -- & 0.900 \\
+Masked neural, $k=1$ & 0.000 & 0.000 & 0.083 & 0.505 & 0.123 & 0.741 & 0.475 \\
+Masked neural, $k=3$ & 0.000 & 0.000 & 0.250 & 0.503 & 0.143 & 0.686 & 0.393 \\
+Masked neural, $k=6$ & 0.000 & 0.000 & 0.500 & 0.492 & 0.200 & 0.568 & 0.256 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\Cref{tab:neural-btr} is not meant to show that masked denoisers are better
+than autoregressive models on palindromes.  In fact the strict final-validity
+rate is higher for the small AR sampler in this toy run.  The table instead
+shows that the BTR coordinates remain measurable for trained models.  The AR
+trajectory has nonzero birth, full commitment, and no revision.  The masked
+denoiser has no birth or prefix commitment, but it revises a positive active
+fraction and reduces mirror-pair error from roughly one half toward zero.  This
+is the minimal operational bridge from the exact calculations to trainable
+samplers; it is still far from a frontier-model benchmark.
+
+The exact-table parity experiment and the trained palindrome experiment have
+different evidential roles.  The parity table isolates update geometry while
+holding final validity fixed at one: it shows that $\beta$, $\chi$, and $\rho$
+do not merely restate sample quality.  The trained palindrome table removes the
+oracle assumption and exposes ordinary model error: the same coordinates can be
+measured on imperfect samplers, but final validity now depends on training,
+architecture, temperature, and the number of revision steps.  The present claim
+is therefore not that bulk revision always wins.  It is that commitment and
+revision are measurable axes along which model errors can be localized.
+
+\section{Related work}
+
+\paragraph{Autoregressive modeling and transformers.}
+Transformers introduced a general attention architecture that became central in
+sequence modeling \cite{vaswani2017attention}.  Autoregressive image models such
+as PixelCNN demonstrate that even image data can be generated through a
+triangular scan-order factorization \cite{vandenoord2016pixelcnn}.  In this
+note, autoregression is treated as a sampling geometry rather than as a synonym
+for transformers.
+
+\paragraph{Diffusion and score-based generation.}
+Diffusion probabilistic models and score-based SDEs formalize generation as a
+learned reverse noising process \cite{sohldickstein2015nonequilibrium,
+ho2020ddpm,song2020score}.  This is the main example of bulk relaxation in the
+present vocabulary.
+
+\paragraph{PDE theory of score-based diffusion.}
+Liu and Zuazua give a rigorous fixed-domain PDE analysis of score-based
+diffusion models \cite{liu2026pde}.  Their setup starts from a forward heat
+equation, rewrites the associated score field as the drift in a backward
+Fokker--Planck/SDE dynamics, and uses the Li--Yau inequality to control the
+divergence of that score field.  Their main results include sharp stability
+estimates for the score-based Fokker--Planck equation, concentration of the
+reverse-time law toward the data support under compact-support and
+integrability assumptions, and a deterministic empirical-measure rate for the
+ODE limit.
+
+This paper should therefore not advertise ``a PDE perspective on diffusion
+models'' as a novelty claim.  That viewpoint is prior work, and in a stronger
+form than the heuristic continuum vocabulary used here.  In the present BTR
+coordinates, Liu--Zuazua analyze the fixed-domain bulk-relaxation corner:
+there is no birth of new spatial variables, old coordinates remain revisable,
+and the central mathematical object is a score-driven relaxation/transport
+dynamics on an ambient state space.  The contribution of the present note is
+orthogonal and deliberately more discrete.  It compares update geometries by
+asking which coordinates are born, which coordinates become committed, and
+which previously sampled coordinates remain revisable.
+
+\paragraph{Discrete and masked diffusion.}
+BERT-style masked prediction showed the importance of bidirectional context for
+language representation \cite{devlin2018bert}.  Discrete diffusion models extend
+diffusion ideas to finite state spaces and connect absorbing-state corruption to
+mask-based generation \cite{austin2021d3pm}.  Recent large language diffusion
+models use masking and iterative reverse generation as an alternative to purely
+autoregressive decoding \cite{nie2025llada,yu2025dllmSurvey}.
+
+\paragraph{Flows, flow matching, and stochastic interpolants.}
+Flow matching and stochastic interpolants provide deterministic or stochastic
+bulk paths between distributions \cite{lipman2022flow,albergo2023stochastic}.
+They are useful because they show that bulk generation need not be noisy at
+sampling time.
+
+\paragraph{Multiscale and next-scale generation.}
+Visual autoregressive modeling via next-scale prediction demonstrates that
+autoregression need not mean raster-scan next-token generation; it can also mean
+coarse-to-fine scale expansion \cite{tian2024var}.  This is close to the graph
+refinement part of the present framework.
+
+\section{Limitations and non-claims}
+
+The note should be read as a technical position paper, not as a completed
+modeling paper.  The Gaussian calculation is exact under a deliberately restricted
+perturbation model: conditional variances and linear coefficients are held
+fixed while conditional means are biased.  This isolates geometry, but it does
+not represent every possible approximation error in a learned sampler.  The
+diagnostic plots use small synthetic graphs and exact linear algebra; they are
+not benchmarks for large language models, image generators, or flow models.
+
+The parity repair diagnostic is also intentionally minimal.  It shows why a
+nonempty active set matters for global repair after commitment.  It does not
+show that masked or diffusion language models are universally better than
+autoregressive models on global constraints.  Autoregressive models can learn
+parity-like constraints when the training, factorization, and final conditional
+are appropriate; the present claim is about the failure mode created by
+commitment and limited revision.
+
+The neural measurement is also a toy.  It uses two small NumPy MLPs on
+all 64 palindromes of length 12, not large neural generators and not a held-out
+frontier benchmark.  Its purpose is to show that the BTR indices can be measured
+on trained samplers and to expose repair-versus-commitment behavior under a
+transparent global constraint.
+
+\paragraph{Boundary with rigorous PDE diffusion theory.}
+The continuum section is a scaling heuristic for BTR update types.  It is not a
+well-posedness, stability, or concentration theorem for score-based diffusion.
+For fixed-resolution score diffusion, rigorous PDE questions are already
+addressed by works such as Liu--Zuazua through Fokker--Planck dynamics,
+Li--Yau-type divergence control, entropy/KL stability, and concentration near
+the data support under explicit assumptions.  The present note uses PDE
+language only to name the qualitative role of birth fronts, transport, and
+bulk relaxation.  A future continuum-limit theorem for a specific evolving
+graph BTR scheme would be new work and should be stated as future work, not as
+something proved here.
+
+Finally, the PDE language remains a heuristic scaling vocabulary.  The note
+does not prove that every generative model has a continuum limit of
+\cref{eq:pde-heuristic}, and it does not claim that ordinary image diffusion
+literally grows the spatial domain.  Fixed-resolution diffusion is a
+fixed-domain bulk process.  Graph growth and $1\mapsto 4$ pictures belong to
+multiscale or next-scale settings.
+
+\section{Conclusion}
+
+The research question motivating the note was whether the intuitive contrast
+between autoregressive and diffusion-like generation can be turned into a
+mathematical language rather than a metaphor.  The answer at this stage is
+yes, but only in a narrow and useful sense.  Birth, transport, and relaxation
+give a common coordinate system for update geometry.  Expansion, commitment,
+and revision indices identify which variables are born, frozen, or still
+active.  In a Gaussian lattice model, this language produces a concrete
+calculation: committed triangular bias is propagated by an ordering-dependent
+triangular inverse, while revisable bulk bias is governed by spectral
+contraction and a resolvent.
+
+This is enough to close the first research period.  A stronger future paper
+should choose one direction: prove a continuum limit for a specific BTR scheme,
+train small samplers on global-constraint diagnostics, or introduce and test an
+expand-relax algorithm.  The present note contributes the vocabulary, the exact
+Gaussian diagnostic, and first reproducible measurements that show what the
+vocabulary computes on both exact linear calculations and learned toy
+conditional tables.
+
+\section*{Acknowledgments and AI-use disclosure}
+
+The author used AI-assisted tools during the preparation of this manuscript,
+including for drafting support, code generation, editing suggestions, and
+independent critique.  All mathematical claims, citations, scripts, numerical
+outputs, and final wording were checked by the author, who is solely
+responsible for the content of the paper.  No AI system is listed as an author.
+
+\appendix
+\section{Reproducibility details for the diagnostic figures}
+
+The diagnostic figures in this paper are generated by plain Python scripts in
+\texttt{figures/}.  They use NumPy for linear algebra
+and Pillow for plotting, and they write both PNG figures and CSV tables.  The
+figures are not stochastic model benchmarks; they are small exact calculations
+whose purpose is to expose the operators appearing in the update-geometry
+language.
+
+\paragraph{One-panel Gaussian diagnostic.}
+Run
+\begin{quote}
+\texttt{python figures/gauss.py}
+\end{quote}
+from the article root.  The script uses a path graph with $N=30$, mass
+$m=0.35$, and random ordering seed $7$.  It writes one CSV table and one PNG
+figure with columns for method, amplification, and fill.
+
+\paragraph{Experiment suite.}
+Run
+\begin{quote}
+\texttt{python figures/experiment\_suite.py}
+\end{quote}
+from the article root.  The Gaussian suite uses seed $11$ for random orders,
+precision matrices $Q=m^2I+L_{\G}$, graph families path/cycle/grid/tree, and
+graph sizes $16,32,64$ for path and cycle, $4^2,6^2,8^2$ for grids, and
+$2^4-1,2^5-1,2^6-1$ for binary trees.  The mass sweep uses a path graph with
+$N=64$ and $m\in\{0.05,0.1,0.3,1.0\}$.  The order comparison uses natural,
+center-out, row-major, breadth-first, and degree-based orders as appropriate
+for the graph.  The heatmap diagnostic uses an $8\times8$ grid, mass $m=0.3$,
+and a unit bias at the top-left node.
+
+\paragraph{CSV and figure outputs.}
+The suite writes the CSV tables behind \cref{fig:gaussian-scale},
+\cref{fig:gaussian-order-bulk}, and \cref{fig:gaussian-heatmap}, together with
+matching PNG figures.  The public source bundle keeps these tables in the
+`figures' directory so that each plotted value can be checked without reading
+the PDF.
+
+\paragraph{Parity diagnostic.}
+The same suite writes the parity-repair CSV and PNG.  It evaluates even-parity repair for
+$N\in\{16,32,64,128\}$ and one, two, or three bit flips.  The committed
+no-revision baseline succeeds exactly when the corruption preserves parity;
+the one-bit bulk repair oracle succeeds by allowing one active bit to be
+revised.  This oracle is a diagnostic of commitment and active sets, not a
+claim about trained parity models.
+
+\paragraph{Exact-table measurement.}
+Run \texttt{python table\_btr.py} from the article directory.
+The script uses only the Python standard library.  It trains empirical
+conditional tables on all $2048$ even-parity strings of length $12$, samples
+$512$ trajectories with seed $20260524$, and writes summary and trajectory CSV
+files.  The summary table in \cref{tab:learned-table-btr} is copied from that
+output.
+
+\paragraph{Trained-neural measurement.}
+Run \texttt{python neural\_btr.py} from the article
+directory.  The script uses NumPy, seed $20260534$, all 64 palindromes of
+length 12, and $512$ sampled trajectories.  It writes summary, trajectory, and
+training CSV files.  The summary table in \cref{tab:neural-btr} is copied from
+that output.
+
+\bibliographystyle{plain}
+\begin{thebibliography}{10}
+
+\bibitem{albergo2023stochastic}
+Michael~S. Albergo, Nicholas~M. Boffi, and Eric Vanden-Eijnden.
+\newblock Stochastic interpolants: A unifying framework for flows and diffusions.
+\newblock \emph{arXiv preprint arXiv:2303.08797}, 2023.
+
+\bibitem{austin2021d3pm}
+Jacob Austin, Daniel~D. Johnson, Jonathan Ho, Daniel Tarlow, and Rianne van~den Berg.
+\newblock Structured denoising diffusion models in discrete state-spaces.
+\newblock \emph{Advances in Neural Information Processing Systems}, 2021.
+
+\bibitem{devlin2018bert}
+Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova.
+\newblock {BERT}: Pre-training of deep bidirectional transformers for language understanding.
+\newblock \emph{arXiv preprint arXiv:1810.04805}, 2018.
+
+\bibitem{ho2020ddpm}
+Jonathan Ho, Ajay Jain, and Pieter Abbeel.
+\newblock Denoising diffusion probabilistic models.
+\newblock \emph{Advances in Neural Information Processing Systems}, 2020.
+
+\bibitem{lipman2022flow}
+Yaron Lipman, Ricky~T.~Q. Chen, Heli Ben-Hamu, Maximilian Nickel, and Matt Le.
+\newblock Flow matching for generative modeling.
+\newblock \emph{arXiv preprint arXiv:2210.02747}, 2022.
+
+\bibitem{liu2026pde}
+Kang Liu and Enrique Zuazua.
+\newblock A PDE perspective on generative diffusion models.
+\newblock \emph{arXiv preprint arXiv:2511.05940}, 2025.
+\newblock \url{https://arxiv.org/abs/2511.05940}.
+
+\bibitem{nie2025llada}
+Shen Nie, Fengqi Zhu, Zebin You, Xiaolu Zhang, Jingyang Ou, Jun Hu, Jun Zhou,
+Yankai Lin, Ji-Rong Wen, and Chongxuan Li.
+\newblock Large language diffusion models.
+\newblock \emph{arXiv preprint arXiv:2502.09992}, 2025.
+
+\bibitem{sohldickstein2015nonequilibrium}
+Jascha Sohl-Dickstein, Eric~A. Weiss, Niru Maheswaranathan, and Surya Ganguli.
+\newblock Deep unsupervised learning using nonequilibrium thermodynamics.
+\newblock In \emph{Proceedings of the 32nd International Conference on Machine Learning}, 2015.
+
+\bibitem{song2020score}
+Yang Song, Jascha Sohl-Dickstein, Diederik~P. Kingma, Abhishek Kumar, Stefano Ermon, and Ben Poole.
+\newblock Score-based generative modeling through stochastic differential equations.
+\newblock \emph{International Conference on Learning Representations}, 2021.
+
+\bibitem{tian2024var}
+Keyu Tian, Yi Jiang, Zehuan Yuan, Bingyue Peng, and Liwei Wang.
+\newblock Visual autoregressive modeling: Scalable image generation via next-scale prediction.
+\newblock \emph{arXiv preprint arXiv:2404.02905}, 2024.
+
+\bibitem{vandenoord2016pixelcnn}
+A{\"a}ron van~den Oord, Nal Kalchbrenner, Oriol Vinyals, Lasse Espeholt,
+Alex Graves, and Koray Kavukcuoglu.
+\newblock Conditional image generation with {PixelCNN} decoders.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2016.
+
+\bibitem{vaswani2017attention}
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones,
+Aidan~N. Gomez, Lukasz Kaiser, and Illia Polosukhin.
+\newblock Attention is all you need.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2017.
+
+\bibitem{yu2025dllmSurvey}
+Runpeng Yu, Qi Li, and Xinchao Wang.
+\newblock Discrete diffusion in large language and multimodal models: A survey.
+\newblock \emph{arXiv preprint arXiv:2506.13759}, 2025.
+
+\end{thebibliography}
+
+\end{document}
+
